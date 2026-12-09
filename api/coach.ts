@@ -1,5 +1,5 @@
-import {ApiRequest,ApiResponse,requestBody,requireTeamAccess,sendJson} from '../src/server';
-import {AXES} from '../src/lib';
+import {ApiRequest,ApiResponse,requestBody,requireTeamAccess,sendJson} from '../src/server.js';
+import {AXES} from '../src/lib.js';
 
 type Candidate={id:string;title:string;url:string;source:string;rating?:number;tags?:string[]};
 type TopicInput={axis:string;score:number;candidates:Candidate[]};

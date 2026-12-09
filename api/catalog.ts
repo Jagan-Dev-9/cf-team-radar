@@ -1,4 +1,4 @@
-import {ApiRequest,ApiResponse,csesAxis,decodeHtml,fetchJson,sendJson} from '../src/server';
+import {ApiRequest,ApiResponse,csesAxis,decodeHtml,fetchJson,sendJson} from '../src/server.js';
 
 type CatalogProblem={id:string;title:string;url:string;source:'CP31'|'CSES'|'AtCoder';axis:string|null;rating?:number;tags?:string[]};
 type Cached={expiresAt:number;problems:CatalogProblem[]};
