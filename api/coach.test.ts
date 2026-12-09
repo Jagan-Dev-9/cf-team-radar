@@ -40,13 +40,19 @@ describe('shared Gemini function',()=>{
   });
 
   it('keeps the Gemini key in the upstream header and returns a safe readiness result',async()=>{
-    const fetcher=vi.fn(async(_input:RequestInfo|URL,_options?:RequestInit)=>new Response(JSON.stringify({candidates:[{content:{parts:[{text:'{"ready":true}'}]}}]}),{status:200}));
+    const fetcher=vi.fn(async(_input:RequestInfo|URL,_options?:RequestInit)=>new Response(JSON.stringify({
+      steps:[{type:'model_output',content:[{type:'text',text:'OK'}]}]
+    }),{status:200}));
     vi.stubGlobal('fetch',fetcher);
     const res=response();
     await handler(request({action:'test'}),res);
     const [url,options]=fetcher.mock.calls[0]!;
+    const payload=JSON.parse(String(options?.body));
+    expect(String(url)).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
     expect(String(url)).not.toContain(GEMINI_KEY);
     expect(new Headers(options?.headers).get('x-goog-api-key')).toBe(GEMINI_KEY);
+    expect(new Headers(options?.headers).get('Api-Revision')).toBe('2026-05-20');
+    expect(payload).toMatchObject({model:'gemini-3.5-flash-lite',store:false,input:'Reply with exactly: OK'});
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('Shared Gemini service is ready');
   });
@@ -60,10 +66,10 @@ describe('shared Gemini function',()=>{
   });
 
   it('rejects a generated plan that references problems outside the supplied candidates',async()=>{
-    const fetcher=vi.fn(async()=>new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({
+    const fetcher=vi.fn(async(_input:RequestInfo|URL,_options?:RequestInit)=>new Response(JSON.stringify({steps:[{type:'model_output',content:[{type:'text',text:JSON.stringify({
       overview:'Practice plan',
       topics:[{axis:'Graphs & Trees',reason:'Build fundamentals',steps:[{problemId:'invented:problem',objective:'Practice'}]}]
-    })}]}}]}),{status:200}));
+    })}]}]}),{status:200}));
     vi.stubGlobal('fetch',fetcher);
     const topics=AXES.map(axis=>({axis:axis.n,score:20,candidates:[{
       id:`candidate:${axis.n}`,title:'Practice problem',url:'https://codeforces.com/problemset/problem/1/A',source:'Codeforces'
@@ -72,6 +78,8 @@ describe('shared Gemini function',()=>{
     await handler(request({action:'plan',topics}),res);
     expect(res.statusCode).toBe(502);
     expect(res.body).not.toContain('invented:problem');
+    const [,options]=fetcher.mock.calls[0]!;
+    expect(JSON.parse(String(options?.body)).response_format).toMatchObject({type:'text',mime_type:'application/json'});
   });
 
   it('rejects candidate links outside canonical problem pages',async()=>{

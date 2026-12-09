@@ -33,7 +33,7 @@ After adding or changing environment variables, redeploy for them to take effect
 - **CSES**: public problemset sections and task links from [cses.fi/problemset](https://cses.fi/problemset/).
 - **AtCoder**: problem metadata and approximate difficulty from the public [AtCoder Problems data API](https://kenkoooo.com/atcoder/); the source does not provide dependable topic tags, so AtCoder items are presented as mixed practice rather than assigned guessed topics.
 
-The catalog function caches public catalogs for six hours and accepts only fixed source identifiers. Team sync and submissions remain in the browser. When using the AI Coach, compact teammate summaries are sent to Gemini through the protected Vercel function; practice planning sends the selected public candidate problems. The Gemini key is read from the Vercel environment and is never sent to or stored in the browser.
+The catalog function caches public catalogs for six hours and accepts only fixed source identifiers. Team sync and submissions remain in the browser. When using the AI Coach, compact teammate summaries are sent to Gemini through the protected Vercel function using the Interactions API; practice planning sends the selected public candidate problems. The Gemini key is read from the Vercel environment and is never sent to or stored in the browser.
 
 ## App behavior
 

@@ -3,6 +3,24 @@ import {AXES} from '../src/lib.js';
 
 type Candidate={id:string;title:string;url:string;source:string;rating?:number;tags?:string[]};
 type TopicInput={axis:string;score:number;candidates:Candidate[]};
+const GEMINI_MODEL='gemini-3.5-flash-lite';
+const PLAN_RESPONSE_FORMAT={
+  type:'text',
+  mime_type:'application/json',
+  schema:{
+    type:'object',
+    properties:{
+      overview:{type:'string'},
+      topics:{type:'array',items:{type:'object',properties:{
+        axis:{type:'string'},reason:{type:'string'},
+        steps:{type:'array',items:{type:'object',properties:{
+          problemId:{type:'string'},objective:{type:'string'}
+        },required:['problemId','objective']}}
+      },required:['axis','reason','steps']}}
+    },
+    required:['overview','topics']
+  }
+};
 
 function isRecord(value:unknown):value is Record<string,unknown>{
   return value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -55,7 +73,7 @@ export default async function handler(req:ApiRequest,res:ApiResponse){
   let prompt:string;
   let topics:TopicInput[]|null=null;
   if(action==='test'){
-    prompt='Return exactly one JSON object: {"ready":true}.';
+    prompt='Reply with exactly: OK';
   }else if(action==='analyze'){
     if(!Array.isArray(body.sum)||!Array.isArray(body.hull)){sendJson(res,400,{error:'Coach summary is incomplete.'});return}
     prompt=`You are an ICPC regional coach. Based on this compact team summary and radar hull, return a concise personalized pre-contest bug checklist for each teammate plus a prioritized notebook plan for the weakest skill areas. Return plain text only.\n${JSON.stringify({sum:body.sum,hull:body.hull})}`;
@@ -75,15 +93,15 @@ export default async function handler(req:ApiRequest,res:ApiResponse){
   }
 
   try{
-    const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',{
-      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},
+    const response=await fetch('https://generativelanguage.googleapis.com/v1beta/interactions',{
+      method:'POST',headers:{'Content-Type':'application/json','Api-Revision':'2026-05-20','x-goog-api-key':process.env.GEMINI_API_KEY},
       signal:AbortSignal.timeout(25_000),
-      body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:0.2,maxOutputTokens:3000,
-        ...(action==='plan'||action==='test'?{responseMimeType:'application/json'}:{})}})
+      body:JSON.stringify({model:GEMINI_MODEL,input:prompt,store:false,...(action==='plan'?{response_format:PLAN_RESPONSE_FORMAT}:{})})
     });
-    const result=await response.json() as {error?:{message?:string};candidates?:{content?:{parts?:{text?:string}[]}}[]};
+    const result=await response.json() as {error?:{message?:string};output_text?:string;steps?:{type?:string;content?:{type?:string;text?:string}[]}[]};
     if(!response.ok){sendJson(res,response.status===429?429:502,{error:result.error?.message||'Gemini request failed.'});return}
-    const text=result.candidates?.[0]?.content?.parts?.map(part=>part.text||'').join('').trim();
+    const text=(result.output_text||result.steps?.filter(step=>step.type==='model_output')
+      .flatMap(step=>step.content||[]).filter(content=>content.type==='text').map(content=>content.text||'').join('')||'').trim();
     if(!text){sendJson(res,502,{error:'Gemini returned an empty response.'});return}
     if(action==='test'){sendJson(res,200,{message:'Shared Gemini service is ready.'});return}
     if(action==='plan'){
