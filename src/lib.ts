@@ -97,20 +97,44 @@ export function heuristic(sum:any[],hullV:number[]){
   order.forEach(([v,i],n)=>{o+=`${n+1}. ${AXES[i].n} (team ${v}${v<50?' ⚠ blindspot':''}): ${TRD[AXES[i].n]}\n`;});
   return o+'\nAlso: C++ template (fast IO, macros), modint, binary search patterns, stress-test script, compile flags (-O2 -std=c++17).';
 }
-export async function gemini(key:string,sum:any[],hullV:number[]){
-  const prompt=`You are an ICPC regional coach for a 3-person team (India Regionals). Data (last 100 WA/TLE per teammate, tag-axis counts, contest-vs-practice ratio) and team radar hull (0-100 per axis ${AXES.map(a=>a.n).join(' | ')}): ${JSON.stringify({sum,hull:hullV})}.
-Produce: 1) a personalised Pre-Contest Bug Checklist per teammate (WA vs TLE patterns by topic, concrete habits), 2) a prioritised 25-page printed notebook (TRD) checklist with page budgets focused on weakest axes. Plain text, concise.`;
-  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:prompt}]}]})});
-  const j=await r.json();if(!r.ok)throw new Error(j.error?.message||'Gemini error '+r.status);
-  const t=j.candidates?.[0]?.content?.parts?.map((p:any)=>p.text).join('');if(!t)throw new Error('Empty Gemini response');return t;
+export type PracticeSource='CP31'|'CSES'|'AtCoder';
+export type CatalogProblem={id:string;title:string;url:string;source:PracticeSource;axis:string|null;rating?:number};
+export type PracticeCandidate={id:string;title:string;url:string;source:string;rating?:number;tags?:string[]};
+export type PracticeTopicInput={axis:string;score:number;candidates:PracticeCandidate[]};
+export type PracticePlan={overview:string;topics:{axis:string;reason:string;steps:{problemId:string;objective:string}[]}[]};
+
+async function postAI<T>(teamCode:string,body:Record<string,unknown>):Promise<T>{
+  if(!teamCode.trim())throw new Error('Enter the team AI access code in Settings.');
+  let response:Response;
+  try{
+    response=await fetch('/api/coach',{method:'POST',headers:{'Content-Type':'application/json','x-team-passphrase':teamCode},body:JSON.stringify(body)});
+  }catch{throw new Error('Cannot reach the shared AI service. Open the deployed Vercel app and try again.')}
+  const result=await response.json().catch(()=>({error:'The shared AI service returned an unreadable response.'}));
+  if(!response.ok)throw new Error(result.error||`Shared AI service error (${response.status}).`);
+  return result as T;
 }
-export async function testGeminiKey(key:string){
-  if(!key.trim())throw new Error('Enter a Gemini API key first.');
-  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',{
-    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
-    body:JSON.stringify({contents:[{parts:[{text:'Reply with the single word OK.'}]}],generationConfig:{maxOutputTokens:8}})});
-  const j=await r.json();
-  if(!r.ok)throw new Error(j.error?.message||`Gemini error ${r.status}`);
-  if(!j.candidates?.[0]?.content?.parts?.length)throw new Error('Gemini returned no response.');
-  return 'Gemini key works.';
+
+export async function gemini(teamCode:string,sum:any[],hullV:number[]){
+  const result=await postAI<{text:string}>(teamCode,{action:'analyze',sum,hull:hullV});
+  if(!result.text)throw new Error('Gemini returned an empty response.');
+  return result.text;
+}
+
+export async function buildPracticePlan(teamCode:string,topics:PracticeTopicInput[]){
+  return postAI<{plan:PracticePlan}>(teamCode,{action:'plan',topics});
+}
+
+export async function testSharedAI(teamCode:string){
+  const result=await postAI<{message:string}>(teamCode,{action:'test'});
+  return result.message;
+}
+
+export async function loadCatalog(source:'cp31'|'cses'|'atcoder'):Promise<CatalogProblem[]>{
+  let response:Response;
+  try{
+    response=await fetch(`/api/catalog?source=${source}`);
+  }catch{throw new Error('Cannot reach the shared problem catalog. Open the deployed Vercel app and try again.')}
+  const result=await response.json().catch(()=>({error:'The problem catalog returned an unreadable response.'}));
+  if(!response.ok)throw new Error(result.error||`Catalog request failed (${response.status}).`);
+  return result.problems as CatalogProblem[];
 }

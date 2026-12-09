@@ -1,9 +1,16 @@
 import {ChangeEvent,useEffect,useMemo,useState} from 'react';
-import {Radar as RadarIcon,Settings,RefreshCw,Timer,Brain,Target,AlertTriangle,X,Crown,Download,Upload} from 'lucide-react';
-import {AXES,syncTeam,analyze,hull,loadPS,genSet,coachSummary,heuristic,gemini,testGeminiKey,trimProblemset,Problem,Sub} from './lib';
+import {Radar as RadarIcon,Settings,RefreshCw,Timer,Brain,Target,AlertTriangle,X,Crown,Download,Upload,BookOpen} from 'lucide-react';
+import {AXES,syncTeam,analyze,hull,loadPS,genSet,coachSummary,heuristic,gemini,testSharedAI,buildPracticePlan,loadCatalog,trimProblemset,Problem,Sub,CatalogProblem,PracticeCandidate,PracticeTopicInput} from './lib';
 
 type TeamData={handles:string[];info:{h:string;rating:number;max:number}[];subs:Sub[][];at:number};
 type ContestState={set:{code:string;cid:number;idx:string;name:string;rating:number;tags:string[]}[];start:number|null;solved:Record<string,{by:number;min:number}>;wrong:Record<string,number>;notice?:string};
+type PlannedTopic={axis:string;score:number;reason:string;steps:{problem:PracticeCandidate;objective:string}[]};
+type PracticePlanState={overview:string;topics:PlannedTopic[];mixed:PracticeCandidate[];generatedAt:number};
+type PracticeSource='codeforces'|'cp31'|'cses'|'atcoder';
+const PRACTICE_SOURCES:{id:PracticeSource;label:string}[]=[
+  {id:'codeforces',label:'Codeforces tags'},{id:'cp31',label:'CP31 sheet'},
+  {id:'cses',label:'CSES topics'},{id:'atcoder',label:'AtCoder mixed'}
+];
 const DEFAULT_HANDLES=['','',''];
 const ls=<T,>(k:string,d:T):T=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch{return d}};
 const save=(k:string,v:unknown)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
@@ -120,20 +127,64 @@ function MashupTab({busy,data,bias,onBias,weakest,contest,setContest,onGenerate}
 
 function CoachTab({data,keyValue,hv,busy,coach,onAnalyze}:{data:TeamData|null;keyValue:string;hv:number[]|null;busy:string;coach:string;onAnalyze:()=>void}){
   return <div className="card space-y-3">
-    <div className="flex flex-wrap items-center gap-3"><button className="btn" disabled={!!busy||!data} onClick={onAnalyze}>{keyValue?'Analyze with Gemini':'Analyze (offline heuristic)'}</button>
-      <span className="text-xs text-zinc-500">Last 100 WA/TLE per teammate{keyValue?' → gemini-2.5-flash':' · add a Gemini key in Settings for AI coaching'}</span></div>
+    <div className="flex flex-wrap items-center gap-3"><button className="btn" disabled={!!busy||!data} onClick={onAnalyze}>{keyValue?'Analyze with shared Gemini':'Analyze (offline heuristic)'}</button>
+      <span className="text-xs text-zinc-500">Last 100 WA/TLE per teammate{keyValue?' → private Vercel API':' · add the team access code in Settings for shared AI coaching'}</span></div>
     {coach&&<pre className="whitespace-pre-wrap font-mono text-xs bg-zinc-950 rounded-lg p-3 max-h-[60vh] overflow-auto">{coach}</pre>}</div>;
 }
 
-function SettingsPanel({onClose,keyValue,onKeyChange,onTestKey,keyTest,onExport,onImport,onClear}:{onClose:()=>void;keyValue:string;onKeyChange:(v:string)=>void;onTestKey:()=>void;keyTest:string;onExport:()=>void;onImport:(file:File)=>void;onClear:()=>void}){
+function PracticeTab({data,sources,onSourcesChange,plan,progress,busy,onGenerate,onProgress}:{data:TeamData|null;sources:PracticeSource[];onSourcesChange:(s:PracticeSource[])=>void;plan:PracticePlanState|null;progress:Record<string,'done'|'skipped'>;busy:string;onGenerate:()=>void;onProgress:(id:string,status:'done'|'skipped'|null)=>void}){
+  const steps=plan?.topics.flatMap(topic=>topic.steps.map(step=>({topic,step})))||[];
+  const next=steps.find(({step})=>!progress[step.problem.id]);
+  return <div className="space-y-4">
+    <section className="card space-y-3">
+      <div><h2 className="font-semibold flex items-center gap-2"><BookOpen size={17} className="text-cyan-300"/>Topic-by-topic practice</h2>
+        <p className="mt-1 text-sm text-zinc-400">Build a weakest-first sequence from tagged Codeforces and CP31 problems plus CSES topic sections. Each problem links to its original source; the AI only ranks this verified candidate list.</p></div>
+      <div className="flex flex-wrap gap-3">{PRACTICE_SOURCES.map(source=><label key={source.id} className="flex items-center gap-1 text-sm">
+        <input type="checkbox" checked={sources.includes(source.id)} onChange={()=>onSourcesChange(sources.includes(source.id)?sources.filter(s=>s!==source.id):[...sources,source.id])}/>{source.label}</label>)}</div>
+      <p className="text-xs text-zinc-500">AtCoder has difficulty data but no reliable topic labels, so it appears in a separate mixed-practice lane instead of being assigned a guessed tag.</p>
+      <button className="btn" disabled={!!busy||!data||sources.length===0} onClick={onGenerate}>{busy||'Build my topic sequence'}</button>
+      {!data&&<p className="text-sm text-amber-200">Sync the team before building a personalized topic sequence.</p>}
+    </section>
+    {plan&&<section className="card space-y-4">
+      <div><h2 className="font-semibold">Team study sequence</h2><p className="text-sm text-zinc-400 mt-1">{plan.overview}</p>
+        <p className="text-xs text-zinc-500 mt-1">{steps.filter(({step})=>progress[step.problem.id]==='done').length} of {steps.length} topic problems completed · generated {new Date(plan.generatedAt).toLocaleString()}</p></div>
+      {next&&<div className="rounded-xl border border-cyan-800 bg-cyan-950/30 p-4">
+        <p className="text-xs uppercase tracking-wide text-cyan-300">Up next · {next.topic.axis}</p>
+        <a className="mt-1 block text-lg font-semibold text-cyan-200 hover:underline" href={next.step.problem.url} target="_blank" rel="noreferrer">{next.step.problem.title}</a>
+        <p className="text-sm text-zinc-300 mt-1">{next.step.objective}</p>
+        <p className="text-xs text-zinc-500 mt-1">{next.step.problem.source}{next.step.problem.rating!==undefined?` · rating ${next.step.problem.rating}`:''}{next.step.problem.tags?.length?` · ${next.step.problem.tags.join(', ')}`:''}</p>
+        <div className="flex gap-2 mt-3"><button className="btn" onClick={()=>onProgress(next.step.problem.id,'done')}>Mark complete</button><button className="btn2" onClick={()=>onProgress(next.step.problem.id,'skipped')}>Skip for now</button></div>
+      </div>}
+      <div className="grid lg:grid-cols-2 gap-3">{plan.topics.map(topic=><article key={topic.axis} className="rounded-lg border border-zinc-800 p-3">
+        <div className="flex items-start justify-between gap-2"><h3 className="font-semibold">{topic.axis}</h3><span className="text-xs text-zinc-500">team score {topic.score}</span></div>
+        <p className="text-xs text-zinc-400 my-2">{topic.reason}</p>
+        <ol className="space-y-2">{topic.steps.map(({problem,objective},i)=><li key={problem.id} className="text-sm flex gap-2 items-start">
+          <span className="text-zinc-500">{i+1}.</span><div className="min-w-0 flex-1"><a className="text-cyan-300 hover:underline" href={problem.url} target="_blank" rel="noreferrer">{problem.title}</a>
+            <p className="text-xs text-zinc-500">{objective} · {problem.source}{problem.rating!==undefined?` · ${problem.rating}`:''}</p></div>
+          {progress[problem.id]?<button className="btn2 !py-0.5" onClick={()=>onProgress(problem.id,null)}>Reopen · {progress[problem.id]}</button>:<span className="text-xs text-amber-300">queued</span>}
+        </li>)}</ol>
+      </article>)}</div>
+      {plan.mixed.length>0&&<div className="border-t border-zinc-800 pt-3"><h3 className="font-semibold">AtCoder · mixed practice</h3><p className="text-xs text-zinc-500 mt-1">Difficulty-estimated problems; no topic tag is implied.</p>
+        <ul className="mt-2 space-y-2">{plan.mixed.map(problem=><li key={problem.id} className="flex flex-wrap items-center gap-2 text-sm">
+          <a className="text-cyan-300 hover:underline flex-1" href={problem.url} target="_blank" rel="noreferrer">{problem.title}</a>
+          <span className="text-xs text-zinc-500">difficulty {problem.rating}</span>
+          {progress[problem.id]?<button className="btn2 !py-0.5" onClick={()=>onProgress(problem.id,null)}>Reopen</button>:<button className="btn2 !py-0.5" onClick={()=>onProgress(problem.id,'done')}>Mark complete</button>}
+        </li>)}</ul>
+      </div>}
+      {!next&&steps.length>0&&<p className="text-emerald-300">All topic steps are completed or skipped. Generate a fresh sequence when you’re ready.</p>}
+    </section>}
+  </div>;
+}
+
+function SettingsPanel({onClose,teamCode,onTeamCodeChange,onTestAI,aiTest,onExport,onImport,onClear}:{onClose:()=>void;teamCode:string;onTeamCodeChange:(v:string)=>void;onTestAI:()=>void;aiTest:string;onExport:()=>void;onImport:(file:File)=>void;onClear:()=>void}){
   const importFile=(event:ChangeEvent<HTMLInputElement>)=>{const file=event.target.files?.[0];if(file)onImport(file);event.target.value=''};
   return <div className="fixed inset-0 bg-black/60 z-10 flex justify-end" onClick={onClose}>
     <div className="w-full max-w-sm bg-zinc-900 border-l border-zinc-800 p-4 space-y-3 overflow-y-auto" onClick={e=>e.stopPropagation()}>
       <div className="flex justify-between"><h2 className="font-semibold">Settings</h2><button aria-label="Close settings" onClick={onClose}><X/></button></div>
-      <label className="text-xs text-zinc-400">Gemini API key (stored only in this browser's localStorage)
-        <input className="inp mt-1" type="password" autoComplete="off" value={keyValue} onChange={e=>onKeyChange(e.target.value)} placeholder="AIza…"/></label>
-      <div className="flex items-center gap-3"><button className="btn2" disabled={!!keyTest&&keyTest==='Testing key…'} onClick={onTestKey}>Test key</button><span className="text-xs text-zinc-400" role="status">{keyTest}</span></div>
-      <p className="text-xs text-zinc-500">The key stays in localStorage and is sent only to generativelanguage.googleapis.com. Leave blank to use the offline analyzer.</p>
+      <label className="text-xs text-zinc-400">Shared team AI access code (stored only in this browser; never exported)
+        <input className="inp mt-1" type="password" autoComplete="off" value={teamCode} onChange={e=>onTeamCodeChange(e.target.value)} placeholder="Enter team code"/></label>
+      <div className="flex items-center gap-3"><button className="btn2" disabled={aiTest==='Testing shared AI…'} onClick={onTestAI}>Test shared AI</button><span className="text-xs text-zinc-400" role="status">{aiTest}</span></div>
+      <p className="text-xs text-zinc-500">The team access code must be at least 16 characters. The Gemini API key stays in Vercel. The app sends this access code to its same-origin Vercel function; set TEAM_ACCESS_CODE and GEMINI_API_KEY in Vercel Project Settings → Environment Variables.</p>
       <div className="border-t border-zinc-800 pt-3 space-y-2"><h3 className="text-sm font-medium">Export/Import data (JSON)</h3>
         <p className="text-xs text-zinc-500">Shares synced teammate submissions and handles. The Gemini key is never included.</p>
         <div className="flex gap-2"><button className="btn2 flex items-center gap-1" onClick={onExport}><Download size={14}/>Export JSON</button>
@@ -148,17 +199,25 @@ export default function App(){
   const [handles,setHandles]=useState<string[]>(()=>ls('icpc.handles',DEFAULT_HANDLES));
   const [data,setData]=useState<TeamData|null>(()=>ls('icpc.data',null));
   const [busy,setBusy]=useState('');const [err,setErr]=useState('');const [notice,setNotice]=useState('');
-  const [tab,setTab]=useState<'radar'|'mashup'|'coach'>('radar');
+  const [tab,setTab]=useState<'radar'|'mashup'|'practice'|'coach'>('radar');
   const [show,setShow]=useState([true,true,true,true]);
-  const [key,setKey]=useState<string>(()=>ls('icpc.gemini',''));const [drawer,setDrawer]=useState(false);
+  const [teamCode,setTeamCode]=useState<string>(()=>ls('icpc.teamCode',''));const [drawer,setDrawer]=useState(false);
   const [contest,setContest]=useState<ContestState|null>(()=>ls('icpc.contest',null));
-  const [bias,setBias]=useState(false);const [coach,setCoach]=useState('');const [keyTest,setKeyTest]=useState('');
+  const [bias,setBias]=useState(false);const [coach,setCoach]=useState('');const [aiTest,setAiTest]=useState('');
+  const [practiceSources,setPracticeSources]=useState<PracticeSource[]>(()=>ls('icpc.practice.sources',['codeforces','cp31','cses','atcoder']));
+  const [practicePlan,setPracticePlan]=useState<PracticePlanState|null>(()=>ls('icpc.practice.plan',null));
+  const [practiceProgress,setPracticeProgress]=useState<Record<string,'done'|'skipped'>>(()=>ls('icpc.practice.progress',{}));
   const names=data?data.handles:handles.map((h,i)=>h||`T${i+1}`);
   const stats=useMemo(()=>data?analyze(data.subs):null,[data]);
   const hv=useMemo(()=>stats?hull(stats):null,[stats]);
   const weakest=hv?hv.indexOf(Math.min(...hv)):null;
   useEffect(()=>{if(!save('icpc.handles',handles))setNotice('Unable to save handles: browser storage is full.')},[handles]);
   useEffect(()=>{if(!save('icpc.contest',contest))setNotice('Unable to save contest state: browser storage is full.')},[contest]);
+  useEffect(()=>{if(!save('icpc.teamCode',teamCode))setNotice('Unable to save the team access code: browser storage is full.')},[teamCode]);
+  useEffect(()=>{try{localStorage.removeItem('icpc.gemini')}catch{setNotice('Unable to remove the legacy Gemini key from browser storage. Clear the old key manually in this browser.') }},[]);
+  useEffect(()=>{if(!save('icpc.practice.sources',practiceSources))setNotice('Unable to save practice sources: browser storage is full.')},[practiceSources]);
+  useEffect(()=>{if(!save('icpc.practice.plan',practicePlan))setNotice('Unable to save the practice plan: browser storage is full.')},[practicePlan]);
+  useEffect(()=>{if(!save('icpc.practice.progress',practiceProgress))setNotice('Unable to save practice progress: browser storage is full.')},[practiceProgress]);
 
   async function sync(force=false){
     setErr('');setNotice('');
@@ -190,14 +249,120 @@ export default function App(){
   async function analyzeCoach(){
     if(!data||!hv){setErr('Sync team data first.');return}
     setErr('');const sum=coachSummary(data.subs,data.handles);
-    if(!key){setCoach(heuristic(sum,hv));return}
+    if(!teamCode){setCoach(heuristic(sum,hv));return}
     setBusy('Asking Gemini…');
-    try{setCoach(await gemini(key,sum,hv))}catch(e){setErr(`Gemini failed: ${e instanceof Error?e.message:'Unknown error'} — showing offline analysis.`);setCoach(heuristic(sum,hv))}finally{setBusy('')}
+    try{setCoach(await gemini(teamCode,sum,hv))}catch(e){setErr(`Gemini failed: ${e instanceof Error?e.message:'Unknown error'} — showing offline analysis.`);setCoach(heuristic(sum,hv))}finally{setBusy('')}
   }
-  async function runKeyTest(){
-    setKeyTest('Testing key…');
-    try{setKeyTest(await testGeminiKey(key))}
-    catch(e){setKeyTest(`Test failed: ${e instanceof Error?e.message:'Unknown error'}`)}
+  async function runAITest(){
+    setAiTest('Testing shared AI…');
+    try{setAiTest(await testSharedAI(teamCode))}
+    catch(e){setAiTest(`Test failed: ${e instanceof Error?e.message:'Unknown error'}`)}
+  }
+  async function generatePractice(){
+    if(!data||!stats||!hv){setErr('Sync team data before building a topic sequence.');return}
+    if(!practiceSources.length){setErr('Select at least one problem source.');return}
+    setErr('');setNotice('');setBusy('Loading tagged problem sources…');
+    const warnings:string[]=[];
+    try{
+      let ps:Problem[]=[];
+      if(practiceSources.includes('codeforces')||practiceSources.includes('cp31')){
+        const cached=ls<Problem[]|null>('icpc.ps',null);
+        if(Array.isArray(cached)&&cached.every(p=>Array.isArray(p)&&p.length>=5))ps=cached;
+        else{
+          setBusy('Loading Codeforces problems…');
+          try{
+            ps=await loadPS();
+            try{localStorage.setItem('icpc.ps',JSON.stringify(ps))}
+            catch{
+              try{localStorage.setItem('icpc.ps',JSON.stringify(trimProblemset(ps)))}
+              catch{warnings.push('The Codeforces problemset could not be cached because browser storage is full.')}
+            }
+          }catch(e){warnings.push(`Codeforces problems could not be loaded: ${e instanceof Error?e.message:'request failed'}`)}
+        }
+      }
+      const selectedCatalogs=practiceSources.filter((source):source is Exclude<PracticeSource,'codeforces'>=>source!=='codeforces');
+      const catalogs:Partial<Record<Exclude<PracticeSource,'codeforces'>,CatalogProblem[]>>={};
+      if(selectedCatalogs.length){
+        setBusy('Fetching CP31, CSES and AtCoder catalogs…');
+        const results=await Promise.allSettled(selectedCatalogs.map(async source=>[source,await loadCatalog(source)] as const));
+        for(const result of results){
+          if(result.status==='fulfilled')catalogs[result.value[0]]=result.value[1];
+          else warnings.push(result.reason instanceof Error?result.reason.message:'A problem catalog could not be loaded.');
+        }
+      }
+      const cp31Ids=new Set((catalogs.cp31||[]).map(problem=>problem.id));
+      const attempted=new Set(data.subs.flat().map(sub=>sub.k));
+      const cfProblems=ps.map(problem=>{
+        const [cid,index,title,rating,tags]=problem;
+        const id=`cf:${cid}:${index}`;
+        return {id,cid,index,title,rating,tags,attempted:attempted.has(`${cid}-${index}`),inCp31:cp31Ids.has(id)};
+      }).filter(problem=>!problem.attempted&&!practiceProgress[problem.id]);
+      const targets=[...AXES].map((axis,i)=>({axis,score:hv[i],target:hv[i]<25?1500:hv[i]<50?1700:hv[i]<75?1900:2100}));
+      const candidateGroups:PracticeTopicInput[]=targets.map(({axis,score,target})=>{
+        const chosen=new Map<string,PracticeCandidate>();
+        const byRating=(a:{rating:number},b:{rating:number})=>Math.abs(a.rating-target)-Math.abs(b.rating-target)||a.rating-b.rating;
+        const matchesAxis=(problem:{tags:string[]})=>problem.tags.some(tag=>axis.t.includes(tag));
+        if(practiceSources.includes('cp31')){
+          cfProblems.filter(problem=>problem.inCp31&&matchesAxis(problem)).sort(byRating).slice(0,4).forEach(problem=>{
+            chosen.set(problem.id,{id:problem.id,title:problem.title,url:`https://codeforces.com/problemset/problem/${problem.cid}/${problem.index}`,
+              source:practiceSources.includes('codeforces')?'CP31 · Codeforces':'CP31',rating:problem.rating,tags:problem.tags});
+          });
+        }
+        if(practiceSources.includes('codeforces')){
+          cfProblems.filter(problem=>matchesAxis(problem)).sort(byRating).slice(0,4).forEach(problem=>{
+            const existing=chosen.get(problem.id);
+            chosen.set(problem.id,{id:problem.id,title:problem.title,url:`https://codeforces.com/problemset/problem/${problem.cid}/${problem.index}`,
+              source:existing?'CP31 · Codeforces':'Codeforces',rating:problem.rating,tags:problem.tags});
+          });
+        }
+        if(practiceSources.includes('cses')){
+          (catalogs.cses||[]).filter(problem=>problem.axis===axis.n&&!practiceProgress[problem.id]).slice(0,3).forEach(problem=>{
+            chosen.set(problem.id,{id:problem.id,title:problem.title,url:problem.url,source:'CSES'});
+          });
+        }
+        return {axis:axis.n,score,candidates:[...chosen.values()].slice(0,12)};
+      });
+      const atcoder=(catalogs.atcoder||[]).filter(problem=>!practiceProgress[problem.id])
+        .sort((a,b)=>Math.abs((a.rating||0)-1400)-Math.abs((b.rating||0)-1400)).slice(0,8)
+        .map(problem=>({id:problem.id,title:problem.title,url:problem.url,source:'AtCoder · estimated difficulty',rating:problem.rating}));
+      const hasTopicCandidates=candidateGroups.some(group=>group.candidates.length>0);
+      if(!hasTopicCandidates&&!atcoder.length)throw new Error('No matching problems were available. Select another source or retry loading the catalogs.');
+      let planned:PlannedTopic[]=[];
+      let overview=hasTopicCandidates
+        ?'Topics are ordered from weaker radar axes first. Complete or skip each suggested task to reveal the next one.'
+        :'No tagged topic candidates are available. AtCoder problems are shown separately as mixed-difficulty practice.';
+      if(teamCode&&hasTopicCandidates){
+        try{
+          setBusy('Building a personalized AI sequence…');
+          const response=await buildPracticePlan(teamCode,candidateGroups);
+          planned=response.plan.topics.flatMap(topic=>{
+            const group=candidateGroups.find(candidateGroup=>candidateGroup.axis===topic.axis);
+            if(!group)return [];
+            const steps=topic.steps.flatMap(step=>{
+              const problem=group.candidates.find(candidate=>candidate.id===step.problemId);
+              return problem?[{problem,objective:step.objective}]:[];
+            });
+            return steps.length?[{axis:topic.axis,score:group.score,reason:topic.reason,steps}]:[];
+          });
+          overview=response.plan.overview;
+        }catch(e){
+          warnings.push(`AI ordering unavailable; using a deterministic weakest-first sequence (${e instanceof Error?e.message:'request failed'}).`);
+        }
+      }else if(teamCode)warnings.push('No tagged topic candidates are available for AI ordering; AtCoder remains in mixed practice.');
+      else warnings.push(hasTopicCandidates
+        ?'The shared AI service is not configured in this browser; using deterministic weakest-first ordering.'
+        :'The shared AI service is not configured; AtCoder remains available as mixed practice.');
+      if(!planned.length){
+        planned=candidateGroups.filter(group=>group.candidates.length).sort((a,b)=>a.score-b.score).map(group=>({
+          axis:group.axis,score:group.score,reason:'Start with the team’s current weakest radar topics and build confidence with tagged practice.',
+          steps:group.candidates.slice(0,3).map(problem=>({problem,objective:`Practice ${group.axis} using the problem’s source tags and target rating.`}))
+        }));
+      }
+      setPracticePlan({overview,topics:planned,mixed:practiceSources.includes('atcoder')?atcoder:[],generatedAt:Date.now()});
+      setTab('practice');
+      if(warnings.length)setNotice(warnings.join(' '));
+    }catch(e){setErr(e instanceof Error?e.message:'Unable to build the topic sequence.')}
+    finally{setBusy('')}
   }
   function exportData(){
     if(!data){setErr('Sync team data before exporting.');return}
@@ -215,7 +380,14 @@ export default function App(){
       setErr('');
     }catch(e){setErr(`Could not import JSON: ${e instanceof Error?e.message:'Invalid file.'}`)}
   }
-  const setKeyValue=(value:string)=>{setKey(value);setKeyTest('');if(!save('icpc.gemini',value))setNotice('Unable to save the Gemini key: browser storage is full.')};
+  const setTeamCodeValue=(value:string)=>{setTeamCode(value);setAiTest('')};
+  const updatePracticeProgress=(id:string,status:'done'|'skipped'|null)=>{
+    setPracticeProgress(current=>{
+      const next={...current};
+      if(status)next[id]=status;else delete next[id];
+      return next;
+    });
+  };
 
   return <div className="min-h-screen max-w-6xl mx-auto p-4 space-y-4">
     <header className="flex items-center justify-between gap-2">
@@ -224,13 +396,14 @@ export default function App(){
     </header>
     <SyncPanel handles={handles} onHandles={setHandles} data={data} busy={busy} error={err} onDismiss={()=>setErr('')} onSync={sync}/>
     {notice&&<p className="rounded-lg border border-amber-800 bg-amber-950/50 p-2 text-sm text-amber-200" role="status">{notice}</p>}
-    <nav className="flex flex-wrap gap-2">{([['radar','Radar',RadarIcon],['mashup','Mashup & Contest',Timer],['coach','AI Coach',Brain]] as const).map(([k,label,Icon])=>
+    <nav className="flex flex-wrap gap-2">{([['radar','Radar',RadarIcon],['mashup','Mashup & Contest',Timer],['practice','Topic practice',BookOpen],['coach','AI Coach',Brain]] as const).map(([k,label,Icon])=>
       <button key={k} onClick={()=>setTab(k)} className={`btn2 flex items-center gap-1 ${tab===k?'!bg-cyan-700':''}`}><Icon size={15}/>{label}</button>)}</nav>
     {!data&&busy&&<RadarSkeleton/>}
     {!data&&!busy&&<div className="card text-zinc-400 text-sm">Enter three handles and press <b>Sync Team Data</b>. Codeforces requests are spaced by at least 2.1 seconds; accounts with more than 10,000 submissions are fetched in additional pages.</div>}
     {data&&tab==='radar'&&stats&&hv&&<RadarTab stats={stats} hv={hv} names={names} show={show} onShow={setShow}/>}
     {tab==='mashup'&&<MashupTab busy={busy} data={data} bias={bias} onBias={setBias} weakest={weakest} contest={contest} setContest={setContest} onGenerate={newSet}/>}
-    {data&&tab==='coach'&&<CoachTab data={data} keyValue={key} hv={hv} busy={busy} coach={coach} onAnalyze={analyzeCoach}/>}
-    {drawer&&<SettingsPanel onClose={()=>setDrawer(false)} keyValue={key} onKeyChange={setKeyValue} onTestKey={runKeyTest} keyTest={keyTest} onExport={exportData} onImport={file=>void importData(file)} onClear={()=>{if(confirm('Clear all saved data?')){localStorage.clear();location.reload()}}}/>}
+    {tab==='practice'&&<PracticeTab data={data} sources={practiceSources} onSourcesChange={setPracticeSources} plan={practicePlan} progress={practiceProgress} busy={busy} onGenerate={generatePractice} onProgress={updatePracticeProgress}/>}
+    {data&&tab==='coach'&&<CoachTab data={data} keyValue={teamCode} hv={hv} busy={busy} coach={coach} onAnalyze={analyzeCoach}/>}
+    {drawer&&<SettingsPanel onClose={()=>setDrawer(false)} teamCode={teamCode} onTeamCodeChange={setTeamCodeValue} onTestAI={runAITest} aiTest={aiTest} onExport={exportData} onImport={file=>void importData(file)} onClear={()=>{if(confirm('Clear all saved data?')){localStorage.clear();location.reload()}}}/>}
   </div>;
 }
