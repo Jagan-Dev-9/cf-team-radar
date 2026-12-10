@@ -1,11 +1,11 @@
 import {ChangeEvent,useEffect,useMemo,useState} from 'react';
-import {Radar as RadarIcon,Settings,RefreshCw,Timer,Brain,Target,AlertTriangle,X,Crown,Download,Upload,BookOpen} from 'lucide-react';
-import {AXES,syncTeam,analyze,hull,loadPS,genSet,coachSummary,heuristic,gemini,testSharedAI,buildPracticePlan,loadCatalog,trimProblemset,Problem,Sub,CatalogProblem,PracticeCandidate,PracticeTopicInput} from './lib';
+import {Radar as RadarIcon,Settings,Timer,Brain,Target,AlertTriangle,X,Crown,Download,Upload,BookOpen} from 'lucide-react';
+import {AXES,syncTeam,analyze,hull,loadPS,genSet,coachSummary,heuristic,gemini,testSharedAI,buildPracticePlan,loadCatalog,trimProblemset,trainingBaseRating,Problem,Sub,CatalogProblem,PracticeCandidate,PracticeTopicInput} from './lib';
 
 type TeamData={handles:string[];info:{h:string;rating:number;max:number}[];subs:Sub[][];at:number};
 type ContestState={set:{code:string;cid:number;idx:string;name:string;rating:number;tags:string[]}[];start:number|null;solved:Record<string,{by:number;min:number}>;wrong:Record<string,number>;notice?:string};
 type PlannedTopic={axis:string;score:number;reason:string;steps:{problem:PracticeCandidate;objective:string}[]};
-type PracticePlanState={overview:string;topics:PlannedTopic[];mixed:PracticeCandidate[];generatedAt:number};
+type PracticePlanState={overview:string;startingRating?:number;topics:PlannedTopic[];mixed:PracticeCandidate[];generatedAt:number};
 type PracticeSource='codeforces'|'cp31'|'cses'|'atcoder';
 const PRACTICE_SOURCES:{id:PracticeSource;label:string}[]=[
   {id:'codeforces',label:'Codeforces tags'},{id:'cp31',label:'CP31 sheet'},
@@ -37,13 +37,12 @@ function RadarChart({layers}:{layers:{name:string;color:string;v:number[];dash?:
   </svg>;
 }
 
-function SyncPanel({handles,onHandles,data,busy,error,onDismiss,onSync}:{handles:string[];onHandles:(h:string[])=>void;data:TeamData|null;busy:string;error:string;onDismiss:()=>void;onSync:(force?:boolean)=>void}){
+function SyncPanel({handles,onHandles,data,busy,error,onDismiss,onSync}:{handles:string[];onHandles:(h:string[])=>void;data:TeamData|null;busy:string;error:string;onDismiss:()=>void;onSync:()=>void}){
   return <section className="card space-y-3">
     <div className="grid sm:grid-cols-3 gap-2">{[0,1,2].map(i=><label key={i} className="text-xs text-zinc-400">Teammate {i+1}
       <input className="inp mt-1" style={{borderColor:COL[i]}} value={handles[i]} placeholder="codeforces handle" onChange={e=>onHandles(handles.map((h,j)=>j===i?e.target.value:h))}/></label>)}</div>
     <div className="flex flex-wrap items-center gap-3">
-      <button className="btn" disabled={!!busy} onClick={()=>onSync(false)}>Sync Team Data</button>
-      <button className="btn2 flex items-center gap-1" disabled={!!busy} onClick={()=>onSync(true)}><RefreshCw size={14}/>Force Refresh</button>
+      <button className="btn" disabled={!!busy} onClick={onSync}>Sync Team Data</button>
       <span className="text-xs font-mono text-zinc-400" role="status">{busy||(data?`Last synced: ${new Date(data.at).toLocaleString()}`:'Not synced yet')}</span>
     </div>
     {error&&<div className="flex gap-2 items-start bg-red-950/60 border border-red-800 text-red-200 text-sm rounded-lg p-2" role="alert"><AlertTriangle size={16} className="mt-0.5 shrink-0"/><span className="flex-1">{error}</span><button aria-label="Dismiss error" onClick={onDismiss}><X size={14}/></button></div>}
@@ -77,7 +76,7 @@ function RadarTab({stats,hv,names,show,onShow}:{stats:{score:number;acc:number;s
       <div className="flex flex-wrap gap-3 text-sm mb-2">{[...names,'Team Hull'].map((n,i)=><label key={i} className="flex items-center gap-1 cursor-pointer">
         <input type="checkbox" checked={show[i]} onChange={()=>onShow(show.map((v,j)=>j===i?!v:v))}/><span className="font-mono" style={{color:i<3?COL[i]:HULL}}>{n}</span></label>)}</div>
       <RadarChart layers={layers}/>
-      <p className="text-xs text-zinc-500 mt-2">Score = Σ weights of unique solved problems rated ≥1400 (1400-1500:1, 1600-1700:2, 1800-1900:3.5, 2000-2100:5, 2200+:7) ÷ 60 pts × 100, capped at 100.</p>
+      <p className="text-xs text-zinc-500 mt-2">Score = Σ weights of unique solved problems rated ≥1200 (1200-1399:0.5, 1400-1599:1, 1600-1799:2, 1800-1999:3.5, 2000-2199:5, 2200+:7) ÷ 60 pts × 100, capped at 100. Sync after solving to refresh the chart.</p>
       <div className="mt-4 overflow-x-auto"><h2 className="font-semibold mb-2">Per-teammate axis scores</h2>
         <table className="w-full min-w-[32rem] text-sm"><thead><tr className="text-left text-zinc-400"><th className="py-1 pr-3">Teammate</th>{AXES.map(a=><th key={a.n} className="px-2 py-1 text-right">{a.n}</th>)}</tr></thead>
           <tbody>{stats.map((row,i)=><tr key={names[i]} className="border-t border-zinc-800"><th className="py-2 pr-3 text-left font-mono" style={{color:COL[i]}}>{names[i]}</th>{row.map((v,j)=><td key={j} className="px-2 py-2 text-right font-mono" title={`${v.solved} unique solved problems`}>{v.score}</td>)}</tr>)}</tbody>
@@ -147,6 +146,7 @@ function PracticeTab({data,sources,onSourcesChange,plan,progress,busy,onGenerate
     </section>
     {plan&&<section className="card space-y-4">
       <div><h2 className="font-semibold">Team study sequence</h2><p className="text-sm text-zinc-400 mt-1">{plan.overview}</p>
+        <p className="text-xs text-cyan-300 mt-1">Starting near rating {plan.startingRating??1200}; aim to build confidence here, then move up by about 100 rating points at a time.</p>
         <p className="text-xs text-zinc-500 mt-1">{steps.filter(({step})=>progress[step.problem.id]==='done').length} of {steps.length} topic problems completed · generated {new Date(plan.generatedAt).toLocaleString()}</p></div>
       {next&&<div className="rounded-xl border border-cyan-800 bg-cyan-950/30 p-4">
         <p className="text-xs uppercase tracking-wide text-cyan-300">Up next · {next.topic.axis}</p>
@@ -219,9 +219,8 @@ export default function App(){
   useEffect(()=>{if(!save('icpc.practice.plan',practicePlan))setNotice('Unable to save the practice plan: browser storage is full.')},[practicePlan]);
   useEffect(()=>{if(!save('icpc.practice.progress',practiceProgress))setNotice('Unable to save practice progress: browser storage is full.')},[practiceProgress]);
 
-  async function sync(force=false){
+  async function sync(){
     setErr('');setNotice('');
-    if(data&&!force&&JSON.stringify(data.handles)===JSON.stringify(handles.map(h=>h.trim())))return;
     try{const d=await syncTeam(handles,setBusy);setData(d);if(!save('icpc.data',d))setNotice('Sync completed, but localStorage is full; this data will not survive a refresh. Export a copy or clear browser storage.')}
     catch(e){const message=e instanceof Error?e.message:'Unexpected error while syncing Codeforces.';
       setErr(/not found|handles/i.test(message)?`Invalid handle: ${message}`:message)}
@@ -297,23 +296,21 @@ export default function App(){
         const id=`cf:${cid}:${index}`;
         return {id,cid,index,title,rating,tags,attempted:attempted.has(`${cid}-${index}`),inCp31:cp31Ids.has(id)};
       }).filter(problem=>!problem.attempted&&!practiceProgress[problem.id]);
-      const targets=[...AXES].map((axis,i)=>({axis,score:hv[i],target:hv[i]<25?1500:hv[i]<50?1700:hv[i]<75?1900:2100}));
-      const candidateGroups:PracticeTopicInput[]=targets.map(({axis,score,target})=>{
+      const startingRating=trainingBaseRating(data.info.map(member=>member.rating));
+      const trainingLevels=[startingRating,startingRating+100,startingRating+200];
+      const targets=[...AXES].map((axis,i)=>({axis,score:hv[i]}));
+      const candidateGroups:PracticeTopicInput[]=targets.map(({axis,score})=>{
         const chosen=new Map<string,PracticeCandidate>();
-        const byRating=(a:{rating:number},b:{rating:number})=>Math.abs(a.rating-target)-Math.abs(b.rating-target)||a.rating-b.rating;
+        const byRating=(target:number)=>(a:{rating:number},b:{rating:number})=>Math.abs(a.rating-target)-Math.abs(b.rating-target)||a.rating-b.rating;
         const matchesAxis=(problem:{tags:string[]})=>problem.tags.some(tag=>axis.t.includes(tag));
-        if(practiceSources.includes('cp31')){
-          cfProblems.filter(problem=>problem.inCp31&&matchesAxis(problem)).sort(byRating).slice(0,4).forEach(problem=>{
-            chosen.set(problem.id,{id:problem.id,title:problem.title,url:`https://codeforces.com/problemset/problem/${problem.cid}/${problem.index}`,
-              source:practiceSources.includes('codeforces')?'CP31 · Codeforces':'CP31',rating:problem.rating,tags:problem.tags});
-          });
-        }
-        if(practiceSources.includes('codeforces')){
-          cfProblems.filter(problem=>matchesAxis(problem)).sort(byRating).slice(0,4).forEach(problem=>{
-            const existing=chosen.get(problem.id);
-            chosen.set(problem.id,{id:problem.id,title:problem.title,url:`https://codeforces.com/problemset/problem/${problem.cid}/${problem.index}`,
-              source:existing?'CP31 · Codeforces':'Codeforces',rating:problem.rating,tags:problem.tags});
-          });
+        for(const target of trainingLevels){
+          const eligible=cfProblems.filter(problem=>matchesAxis(problem)&&!chosen.has(problem.id));
+          const cp31=practiceSources.includes('cp31')?eligible.filter(problem=>problem.inCp31):[];
+          const codeforces=practiceSources.includes('codeforces')?eligible:[];
+          const selected=[...cp31.sort(byRating(target)),...codeforces.sort(byRating(target))]
+            .find(problem=>Math.abs(problem.rating-target)<=100);
+          if(selected)chosen.set(selected.id,{id:selected.id,title:selected.title,url:`https://codeforces.com/problemset/problem/${selected.cid}/${selected.index}`,
+            source:selected.inCp31?'CP31 · Codeforces':'Codeforces',rating:selected.rating,tags:selected.tags});
         }
         if(practiceSources.includes('cses')){
           (catalogs.cses||[]).filter(problem=>problem.axis===axis.n&&!practiceProgress[problem.id]).slice(0,3).forEach(problem=>{
@@ -323,7 +320,7 @@ export default function App(){
         return {axis:axis.n,score,candidates:[...chosen.values()].slice(0,12)};
       });
       const atcoder=(catalogs.atcoder||[]).filter(problem=>!practiceProgress[problem.id])
-        .sort((a,b)=>Math.abs((a.rating||0)-1400)-Math.abs((b.rating||0)-1400)).slice(0,8)
+        .sort((a,b)=>Math.abs((a.rating||0)-startingRating)-Math.abs((b.rating||0)-startingRating)).slice(0,8)
         .map(problem=>({id:problem.id,title:problem.title,url:problem.url,source:'AtCoder · estimated difficulty',rating:problem.rating}));
       const hasTopicCandidates=candidateGroups.some(group=>group.candidates.length>0);
       if(!hasTopicCandidates&&!atcoder.length)throw new Error('No matching problems were available. Select another source or retry loading the catalogs.');
@@ -341,7 +338,7 @@ export default function App(){
             const steps=topic.steps.flatMap(step=>{
               const problem=group.candidates.find(candidate=>candidate.id===step.problemId);
               return problem?[{problem,objective:step.objective}]:[];
-            });
+            }).sort((a,b)=>(a.problem.rating??Infinity)-(b.problem.rating??Infinity));
             return steps.length?[{axis:topic.axis,score:group.score,reason:topic.reason,steps}]:[];
           });
           overview=response.plan.overview;
@@ -355,10 +352,11 @@ export default function App(){
       if(!planned.length){
         planned=candidateGroups.filter(group=>group.candidates.length).sort((a,b)=>a.score-b.score).map(group=>({
           axis:group.axis,score:group.score,reason:'Start with the team’s current weakest radar topics and build confidence with tagged practice.',
-          steps:group.candidates.slice(0,3).map(problem=>({problem,objective:`Practice ${group.axis} using the problem’s source tags and target rating.`}))
+          steps:[...group.candidates].sort((a,b)=>(a.rating??Infinity)-(b.rating??Infinity)).slice(0,3)
+            .map(problem=>({problem,objective:`Practice ${group.axis} at approximately rating ${problem.rating??startingRating}.`}))
         }));
       }
-      setPracticePlan({overview,topics:planned,mixed:practiceSources.includes('atcoder')?atcoder:[],generatedAt:Date.now()});
+      setPracticePlan({overview,startingRating,topics:planned,mixed:practiceSources.includes('atcoder')?atcoder:[],generatedAt:Date.now()});
       setTab('practice');
       if(warnings.length)setNotice(warnings.join(' '));
     }catch(e){setErr(e instanceof Error?e.message:'Unable to build the topic sequence.')}

@@ -38,7 +38,7 @@ The catalog function caches public catalogs for six hours and accepts only fixed
 ## App behavior
 
 - Sync fetches `user.info`, then each teammate's complete submission history in pages of up to 10,000. Requests are spaced by at least 2.1 seconds to respect Codeforces rate limits.
-- Radar counts unique OK problems rated ≥1400, weighted 1/2/3.5/5/7, ÷60 points → 0–100.
+- Radar counts unique OK problems rated ≥1200 (1200-1399: 0.5; 1400+: 1/2/3.5/5/7), ÷60 points → 0–100. Sync Team Data again after solving to refresh the chart.
 - Mashup excludes every problem in the fetched submission histories, including non-OK attempts. Problemset data is cached in localStorage, with a trimmed fallback if storage is tight.
-- Practice plans use Codeforces tags, CP31 rating lists, CSES section categories, and AtCoder mixed-difficulty candidates. Gemini can order and explain supplied candidate problems but cannot introduce unverified problem IDs.
+- Practice plans use the team's current median Codeforces rating (or 1200 when unrated) as a starting point, with candidate steps near that level and roughly +100/+200 rating. They use Codeforces tags, CP31 rating lists, CSES section categories, and AtCoder mixed-difficulty candidates. Gemini can order and explain supplied candidate problems but cannot introduce unverified problem IDs.
 - Exported team JSON does not contain the team AI access code.

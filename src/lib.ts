@@ -7,7 +7,12 @@ export const AXES=[
 {n:'Strings & Geometry',t:['strings','geometry','expression parsing']}];
 export const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const CAP=60; // weighted points that equal a 100/100 regional-readiness score
-export const weight=(r:number)=>r<1400?0:r<1600?1:r<1800?2:r<2000?3.5:r<2200?5:7;
+export const weight=(r:number)=>r<1200?0:r<1400?0.5:r<1600?1:r<1800?2:r<2000?3.5:r<2200?5:7;
+export function trainingBaseRating(ratings:number[]){
+  const rated=ratings.filter(r=>Number.isFinite(r)&&r>0).sort((a,b)=>a-b);
+  if(!rated.length)return 1200;
+  return Math.max(800,Math.floor(rated[Math.floor((rated.length-1)/2)]/100)*100);
+}
 async function cf(path:string){
   let r:Response;try{r=await fetch('https://codeforces.com/api/'+path)}catch{throw new Error('Network/CORS error reaching Codeforces')}
   const j=await r.json().catch(()=>({status:'FAILED',comment:'Bad response (HTTP '+r.status+')'}));
@@ -34,7 +39,7 @@ export async function syncTeam(handles:string[],onStep:(s:string)=>void){
 }
 export function analyze(subs:Sub[][]){
   return subs.map(list=>{const solved=new Map<string,Sub>(),att=new Map<string,Sub>();
-    for(const s of list){if(s.r<1400)continue;att.set(s.k,s);if(s.v==='OK')solved.set(s.k,s);}
+    for(const s of list){if(s.r<1200)continue;att.set(s.k,s);if(s.v==='OK')solved.set(s.k,s);}
     return AXES.map(a=>{let pts=0,sc=0,at=0;
       att.forEach((s,k)=>{if(s.t.some(x=>a.t.includes(x))){at++;if(solved.has(k)){sc++;pts+=weight(s.r)}}});
       return {score:Math.min(100,Math.round(pts/CAP*100)),acc:at?sc/at:0,solved:sc};});});
