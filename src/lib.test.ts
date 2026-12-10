@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {analyze,genSet,Problem,Sub,trainingBaseRating,weight} from './lib';
+import {analyze,genSet,Problem,Sub,weight} from './lib';
 
 const sub=(k:string,r:number,t:string[],v='OK'):Sub=>({k,r,t,v,p:'PRACTICE',s:1});
 
@@ -29,16 +29,6 @@ describe('radar scoring',()=>{
   it('caps the normalized score at 100',()=>{
     const solved=Array.from({length:10},(_,i)=>sub(`${i}-A`,2200,['graphs']));
     expect(analyze([solved])[0][0].score).toBe(100);
-  });
-});
-
-describe('practice starting rating',()=>{
-  it('uses the lower team median rounded down to a hundred',()=>{
-    expect(trainingBaseRating([1299,1200,1400])).toBe(1200);
-  });
-
-  it('defaults to 1200 when nobody has a current rating',()=>{
-    expect(trainingBaseRating([0,NaN])).toBe(1200);
   });
 });
 

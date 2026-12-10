@@ -8,11 +8,6 @@ export const AXES=[
 export const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const CAP=60; // weighted points that equal a 100/100 regional-readiness score
 export const weight=(r:number)=>r<1200?0:r<1400?0.5:r<1600?1:r<1800?2:r<2000?3.5:r<2200?5:7;
-export function trainingBaseRating(ratings:number[]){
-  const rated=ratings.filter(r=>Number.isFinite(r)&&r>0).sort((a,b)=>a-b);
-  if(!rated.length)return 1200;
-  return Math.max(800,Math.floor(rated[Math.floor((rated.length-1)/2)]/100)*100);
-}
 async function cf(path:string){
   let r:Response;try{r=await fetch('https://codeforces.com/api/'+path)}catch{throw new Error('Network/CORS error reaching Codeforces')}
   const j=await r.json().catch(()=>({status:'FAILED',comment:'Bad response (HTTP '+r.status+')'}));

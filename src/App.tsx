@@ -1,6 +1,6 @@
 import {ChangeEvent,useEffect,useMemo,useState} from 'react';
 import {Radar as RadarIcon,Settings,Timer,Brain,Target,AlertTriangle,X,Crown,Download,Upload,BookOpen} from 'lucide-react';
-import {AXES,syncTeam,analyze,hull,loadPS,genSet,coachSummary,heuristic,gemini,testSharedAI,buildPracticePlan,loadCatalog,trimProblemset,trainingBaseRating,Problem,Sub,CatalogProblem,PracticeCandidate,PracticeTopicInput} from './lib';
+import {AXES,syncTeam,analyze,hull,loadPS,genSet,coachSummary,heuristic,gemini,testSharedAI,buildPracticePlan,loadCatalog,trimProblemset,Problem,Sub,CatalogProblem,PracticeCandidate,PracticeTopicInput} from './lib';
 
 type TeamData={handles:string[];info:{h:string;rating:number;max:number}[];subs:Sub[][];at:number};
 type ContestState={set:{code:string;cid:number;idx:string;name:string;rating:number;tags:string[]}[];start:number|null;solved:Record<string,{by:number;min:number}>;wrong:Record<string,number>;notice?:string};
@@ -11,9 +11,11 @@ const PRACTICE_SOURCES:{id:PracticeSource;label:string}[]=[
   {id:'codeforces',label:'Codeforces tags'},{id:'cp31',label:'CP31 sheet'},
   {id:'cses',label:'CSES topics'},{id:'atcoder',label:'AtCoder mixed'}
 ];
+const PRACTICE_LEVELS=[800,1000,1200,1400,1600,1800,2000,2200];
 const DEFAULT_HANDLES=['','',''];
 const ls=<T,>(k:string,d:T):T=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch{return d}};
 const save=(k:string,v:unknown)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+const loadPracticeLevel=()=>{const level=ls<unknown>('icpc.practice.level',1200);return typeof level==='number'&&PRACTICE_LEVELS.includes(level)?level:1200};
 const COL=['#22d3ee','#fbbf24','#34d399'],HULL='#a78bfa',TOTAL=18000;
 const fmt=(s:number)=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':');
 
@@ -131,17 +133,25 @@ function CoachTab({data,keyValue,hv,busy,coach,onAnalyze}:{data:TeamData|null;ke
     {coach&&<pre className="whitespace-pre-wrap font-mono text-xs bg-zinc-950 rounded-lg p-3 max-h-[60vh] overflow-auto">{coach}</pre>}</div>;
 }
 
-function PracticeTab({data,sources,onSourcesChange,plan,progress,busy,onGenerate,onProgress}:{data:TeamData|null;sources:PracticeSource[];onSourcesChange:(s:PracticeSource[])=>void;plan:PracticePlanState|null;progress:Record<string,'done'|'skipped'>;busy:string;onGenerate:()=>void;onProgress:(id:string,status:'done'|'skipped'|null)=>void}){
+function PracticeTab({data,sources,onSourcesChange,level,onLevelChange,plan,progress,busy,onGenerate,onProgress}:{data:TeamData|null;sources:PracticeSource[];onSourcesChange:(s:PracticeSource[])=>void;level:number;onLevelChange:(level:number)=>void;plan:PracticePlanState|null;progress:Record<string,'done'|'skipped'>;busy:string;onGenerate:()=>void;onProgress:(id:string,status:'done'|'skipped'|null)=>void}){
   const steps=plan?.topics.flatMap(topic=>topic.steps.map(step=>({topic,step})))||[];
   const next=steps.find(({step})=>!progress[step.problem.id]);
   return <div className="space-y-4">
     <section className="card space-y-3">
       <div><h2 className="font-semibold flex items-center gap-2"><BookOpen size={17} className="text-cyan-300"/>Topic-by-topic practice</h2>
         <p className="mt-1 text-sm text-zinc-400">Build a weakest-first sequence from tagged Codeforces and CP31 problems plus CSES topic sections. Each problem links to its original source; the AI only ranks this verified candidate list.</p></div>
+      <div>
+        <p className="text-sm font-medium mb-2">Choose a starting level</p>
+        <div className="grid grid-cols-4 sm:grid-cols-8 gap-2" role="group" aria-label="Starting problem rating">
+          {PRACTICE_LEVELS.map(rating=><button key={rating} type="button" aria-pressed={level===rating}
+            className={level===rating?'btn':'btn2'} disabled={!!busy} onClick={()=>onLevelChange(rating)}>{rating}</button>)}
+        </div>
+        <p className="text-xs text-zinc-500 mt-2">Choose a level, then build your sequence. It starts near this rating and steps up by about 100 points twice.</p>
+      </div>
       <div className="flex flex-wrap gap-3">{PRACTICE_SOURCES.map(source=><label key={source.id} className="flex items-center gap-1 text-sm">
         <input type="checkbox" checked={sources.includes(source.id)} onChange={()=>onSourcesChange(sources.includes(source.id)?sources.filter(s=>s!==source.id):[...sources,source.id])}/>{source.label}</label>)}</div>
       <p className="text-xs text-zinc-500">AtCoder has difficulty data but no reliable topic labels, so it appears in a separate mixed-practice lane instead of being assigned a guessed tag.</p>
-      <button className="btn" disabled={!!busy||!data||sources.length===0} onClick={onGenerate}>{busy||'Build my topic sequence'}</button>
+      <button className="btn" disabled={!!busy||!data||sources.length===0} onClick={onGenerate}>{busy||`Build level ${level} practice`}</button>
       {!data&&<p className="text-sm text-amber-200">Sync the team before building a personalized topic sequence.</p>}
     </section>
     {plan&&<section className="card space-y-4">
@@ -205,6 +215,7 @@ export default function App(){
   const [contest,setContest]=useState<ContestState|null>(()=>ls('icpc.contest',null));
   const [bias,setBias]=useState(false);const [coach,setCoach]=useState('');const [aiTest,setAiTest]=useState('');
   const [practiceSources,setPracticeSources]=useState<PracticeSource[]>(()=>ls('icpc.practice.sources',['codeforces','cp31','cses','atcoder']));
+  const [practiceLevel,setPracticeLevel]=useState<number>(loadPracticeLevel);
   const [practicePlan,setPracticePlan]=useState<PracticePlanState|null>(()=>ls('icpc.practice.plan',null));
   const [practiceProgress,setPracticeProgress]=useState<Record<string,'done'|'skipped'>>(()=>ls('icpc.practice.progress',{}));
   const names=data?data.handles:handles.map((h,i)=>h||`T${i+1}`);
@@ -216,6 +227,7 @@ export default function App(){
   useEffect(()=>{if(!save('icpc.teamCode',teamCode))setNotice('Unable to save the team access code: browser storage is full.')},[teamCode]);
   useEffect(()=>{try{localStorage.removeItem('icpc.gemini')}catch{setNotice('Unable to remove the legacy Gemini key from browser storage. Clear the old key manually in this browser.') }},[]);
   useEffect(()=>{if(!save('icpc.practice.sources',practiceSources))setNotice('Unable to save practice sources: browser storage is full.')},[practiceSources]);
+  useEffect(()=>{if(!save('icpc.practice.level',practiceLevel))setNotice('Unable to save practice level: browser storage is full.')},[practiceLevel]);
   useEffect(()=>{if(!save('icpc.practice.plan',practicePlan))setNotice('Unable to save the practice plan: browser storage is full.')},[practicePlan]);
   useEffect(()=>{if(!save('icpc.practice.progress',practiceProgress))setNotice('Unable to save practice progress: browser storage is full.')},[practiceProgress]);
 
@@ -296,7 +308,7 @@ export default function App(){
         const id=`cf:${cid}:${index}`;
         return {id,cid,index,title,rating,tags,attempted:attempted.has(`${cid}-${index}`),inCp31:cp31Ids.has(id)};
       }).filter(problem=>!problem.attempted&&!practiceProgress[problem.id]);
-      const startingRating=trainingBaseRating(data.info.map(member=>member.rating));
+      const startingRating=practiceLevel;
       const trainingLevels=[startingRating,startingRating+100,startingRating+200];
       const targets=[...AXES].map((axis,i)=>({axis,score:hv[i]}));
       const candidateGroups:PracticeTopicInput[]=targets.map(({axis,score})=>{
@@ -400,7 +412,7 @@ export default function App(){
     {!data&&!busy&&<div className="card text-zinc-400 text-sm">Enter three handles and press <b>Sync Team Data</b>. Codeforces requests are spaced by at least 2.1 seconds; accounts with more than 10,000 submissions are fetched in additional pages.</div>}
     {data&&tab==='radar'&&stats&&hv&&<RadarTab stats={stats} hv={hv} names={names} show={show} onShow={setShow}/>}
     {tab==='mashup'&&<MashupTab busy={busy} data={data} bias={bias} onBias={setBias} weakest={weakest} contest={contest} setContest={setContest} onGenerate={newSet}/>}
-    {tab==='practice'&&<PracticeTab data={data} sources={practiceSources} onSourcesChange={setPracticeSources} plan={practicePlan} progress={practiceProgress} busy={busy} onGenerate={generatePractice} onProgress={updatePracticeProgress}/>}
+    {tab==='practice'&&<PracticeTab data={data} sources={practiceSources} onSourcesChange={setPracticeSources} level={practiceLevel} onLevelChange={setPracticeLevel} plan={practicePlan} progress={practiceProgress} busy={busy} onGenerate={generatePractice} onProgress={updatePracticeProgress}/>}
     {data&&tab==='coach'&&<CoachTab data={data} keyValue={teamCode} hv={hv} busy={busy} coach={coach} onAnalyze={analyzeCoach}/>}
     {drawer&&<SettingsPanel onClose={()=>setDrawer(false)} teamCode={teamCode} onTeamCodeChange={setTeamCodeValue} onTestAI={runAITest} aiTest={aiTest} onExport={exportData} onImport={file=>void importData(file)} onClear={()=>{if(confirm('Clear all saved data?')){localStorage.clear();location.reload()}}}/>}
   </div>;
